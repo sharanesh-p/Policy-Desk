@@ -1,40 +1,44 @@
-"""Small metric functions used by tests, model training and release gates."""
+"""Retrieval, classification, and latency evaluation metrics."""
+
+import math
 
 
 def recall_at_k(expected: list[str], results: list[list[str]], k: int) -> float:
-    """Share of questions whose correct document appears in the top k."""
+    """Fraction of queries whose expected doc_id appears in the top k results."""
     if not expected:
         return 0.0
-    hits = sum(want in got[:k] for want, got in zip(expected, results, strict=True))
+    hits = sum(doc in found[:k] for doc, found in zip(expected, results, strict=True))
     return hits / len(expected)
 
 
 def mean_reciprocal_rank(expected: list[str], results: list[list[str]]) -> float:
-    """1 if the right document is first, 1/2 if second, and so on."""
+    """Mean of 1/rank for the first matching doc_id in each result list."""
     if not expected:
         return 0.0
     total = 0.0
-    for want, got in zip(expected, results, strict=True):
-        if want in got:
-            total += 1 / (got.index(want) + 1)
+    for doc, found in zip(expected, results, strict=True):
+        if doc in found:
+            total += 1.0 / (found.index(doc) + 1)
     return total / len(expected)
 
 
-def precision_recall_f1(truth: list[str], guess: list[str], label: str) -> tuple[float, ...]:
-    pairs = list(zip(truth, guess, strict=True))
-    true_positive = sum(t == label and g == label for t, g in pairs)
-    predicted = sum(g == label for _, g in pairs)
-    actual = sum(t == label for t, _ in pairs)
-    precision = true_positive / predicted if predicted else 0.0
-    recall = true_positive / actual if actual else 0.0
-    total = precision + recall
-    return precision, recall, 2 * precision * recall / total if total else 0.0
+def precision_recall_f1(
+    truth: list[str], guess: list[str], label: str
+) -> tuple[float, float, float]:
+    """Compute (precision, recall, f1) for a single target class label."""
+    tp = sum(t == label and g == label for t, g in zip(truth, guess, strict=True))
+    fp = sum(t != label and g == label for t, g in zip(truth, guess, strict=True))
+    fn = sum(t == label and g != label for t, g in zip(truth, guess, strict=True))
+    precision = tp / (tp + fp) if tp + fp else 0.0
+    recall = tp / (tp + fn) if tp + fn else 0.0
+    f1 = 2 * precision * recall / (precision + recall) if precision + recall else 0.0
+    return precision, recall, f1
 
 
 def percentile(values: list[float], percent: float) -> float:
-    """Nearest-rank percentile: p95 is the value 95% of requests stay under."""
+    """Return the nearest-rank percentile (0.0 if values is empty)."""
     if not values:
         return 0.0
     ordered = sorted(values)
-    rank = max(1, -(-len(ordered) * percent // 100))
-    return ordered[int(rank) - 1]
+    index = min(len(ordered) - 1, max(0, math.ceil(percent / 100 * len(ordered)) - 1))
+    return ordered[index]
